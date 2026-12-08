@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { lineageFor, buildTlsOptions } = require('../lib-public/tls-contexts');
+const { lineageFor, buildTlsOptions, readLineage } = require('../lib-public/tls-contexts');
 const { wildcardServices } = require('../lib-public/hosts');
 
 const config = {
@@ -53,6 +53,15 @@ test('buildTlsOptions: a wildcard certificate stands in as the default when the 
 test('buildTlsOptions: the default is used for a wildcard host that has no certificate yet', async () => {
   const options = buildTlsOptions(config, deps(['example.com']));
   assert.deepEqual(await ask(options, 'shop.maker.noveltyfactor.tech'), { context: 'c-main' });
+});
+
+test('readLineage: serves the full chain, so clients without the intermediate certificate can verify it', () => {
+  const read = [];
+  const material = readLineage('example.com', (file) => (read.push(file), `contents of ${file}`));
+  assert.match(material.cert, /fullchain\.pem$/);
+  assert.match(material.key, /privkey\.pem$/);
+  assert.equal(read.some((file) => /[\\/]cert\.pem$/.test(file)), false);
+  assert.equal(readLineage('example.com', () => { throw new Error('missing'); }), undefined);
 });
 
 test('buildTlsOptions: nothing provisioned', () => {

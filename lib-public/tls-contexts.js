@@ -22,7 +22,9 @@ function readLineage(name, readFile = fs.readFileSync) {
     const dir = path.join('/etc', 'letsencrypt', 'live', name);
     return {
       key: readFile(path.join(dir, 'privkey.pem'), 'utf8'),
-      cert: readFile(path.join(dir, 'cert.pem'), 'utf8'),
+      // fullchain.pem (the certificate and its intermediates) is what must be served: a client without the intermediate (Python, curl and
+      // other OpenSSL users; browsers fetch it themselves) can't verify a bare cert.pem.
+      cert: readFile(path.join(dir, 'fullchain.pem'), 'utf8'),
       ca: readFile(path.join(dir, 'chain.pem'), 'utf8'),
     };
   } catch (error) {
