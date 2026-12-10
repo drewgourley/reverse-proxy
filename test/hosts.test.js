@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { serviceHost, wildcardServices, matchWildcard } = require('../lib-public/hosts');
+const { serviceHost, wwwAlias, wildcardServices, matchWildcard } = require('../lib-public/hosts');
 
 const config = {
   domain: 'example.com',
@@ -39,4 +39,11 @@ test('matchWildcard: subdomains match, the host itself and lookalikes do not', (
   assert.equal(matchWildcard(wildcards, 'evilmaker.noveltyfactor.tech.attacker.net'), undefined);
   assert.equal(matchWildcard(wildcards, '.maker.noveltyfactor.tech'), undefined);
   assert.equal(matchWildcard(wildcards, undefined), undefined);
+});
+
+test('wwwAlias: only a service that owns the root of an alternate domain has one', () => {
+  const apex = { ...config, services: { a: { subdomain: { altDomain: 'other.org' } } } };
+  assert.equal(wwwAlias(apex, 'a'), 'www.other.org');
+  assert.equal(wwwAlias(config, 'maker'), null);
+  assert.equal(wwwAlias(config, 'files'), null);
 });

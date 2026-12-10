@@ -18,7 +18,7 @@ const config = {
 
 test('certificatePlan: with wildcard certificates on, wildcard services get their own certificate and leave the shared one', () => {
   const plan = certificatePlan({ ...config, wildcardCerts: true });
-  assert.deepEqual(plan.domains, ['example.com', 'www.example.com', 'other.org']);
+  assert.deepEqual(plan.domains, ['example.com', 'www.example.com', 'other.org', 'www.other.org']);
   assert.deepEqual(plan.secureServices, ['www', 'api', 'maker']);
   assert.deepEqual(plan.wildcardJobs, [
     { name: 'maker', certName: 'maker.noveltyfactor.tech', domains: ['maker.noveltyfactor.tech', '*.maker.noveltyfactor.tech'] },
@@ -28,10 +28,14 @@ test('certificatePlan: with wildcard certificates on, wildcard services get thei
 
 test('certificatePlan: with wildcard certificates off, a wildcard service is an ordinary secure service', () => {
   const plan = certificatePlan(config);
-  assert.deepEqual(plan.domains, ['example.com', 'www.example.com', 'other.org', 'maker.noveltyfactor.tech']);
+  assert.deepEqual(plan.domains, ['example.com', 'www.example.com', 'other.org', 'www.other.org', 'maker.noveltyfactor.tech']);
   assert.deepEqual(plan.wildcardJobs, []);
 });
 
+test('certificatePlan: records the host each secure service is issued for, so a later move to another domain shows as unprovisioned', () => {
+  const plan = certificatePlan({ ...config, wildcardCerts: true });
+  assert.deepEqual(plan.hosts, { www: 'www.example.com', api: 'other.org', maker: 'maker.noveltyfactor.tech' });
+});
 test('assertValidDomains: rejects anything that could be interpreted by a shell', () => {
   for (const bad of ['a.com; rm -rf /', 'a.com $(id)', 'a b.com', 'localhost', '*.a.com']) {
     const plan = { domains: ['example.com', bad], wildcardJobs: [] };

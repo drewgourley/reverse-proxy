@@ -18,6 +18,17 @@ function serviceHost(config, name) {
 }
 
 /**
+ * The www alias of a service that owns the root of an alternate domain (www.altDomain); null for any other service
+ * @param {object} config - Main configuration
+ * @param {string} name - Service identifier
+ * @returns {string|null}
+ */
+function wwwAlias(config, name) {
+  const sub = config.services[name].subdomain;
+  return sub.altDomain && !sub.altDomainPrefix ? `www.${sub.altDomain}` : null;
+}
+
+/**
  * The enabled services that also answer for every subdomain of their host, longest host first so the most specific one wins
  * @param {object} config - Main configuration
  * @returns {Array<{name: string, host: string}>}
@@ -45,6 +56,7 @@ function matchWildcard(wildcards, host) {
 
 module.exports = {
   serviceHost,
+  wwwAlias,
   wildcardServices,
   matchWildcard
 };

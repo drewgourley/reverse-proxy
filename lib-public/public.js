@@ -25,7 +25,7 @@ const authHelpers = require('./auth-helpers');
 const { sendError, extractIpFromSocket, findHomepage } = require('./helpers');
 const { checkSuspiciousRequest, addToBlocklist, isIpBlocked } = require('./bot-blocker');
 const { checkService } = require('./health-checker');
-const { wildcardServices, matchWildcard } = require('./hosts');
+const { serviceHost, wwwAlias, wildcardServices, matchWildcard } = require('./hosts');
 
 /**
  * Initializes the Express application with all configured services, middleware, and routing
@@ -108,6 +108,13 @@ async function initApplication(options) {
 
     // Services that also answer for every subdomain of their own host (name.config.domain or their alt domain host)
     const wildcards = wildcardServices(config);
+
+    // www.altDomain -> altDomain for a service that owns the root of an alternate domain, unless a service has that www host itself
+    const wwwRedirects = {};
+    services.forEach(name => {
+      const alias = wwwAlias(config, name);
+      if (alias && !Object.prototype.hasOwnProperty.call(altDomainTargets, alias)) wwwRedirects[alias] = serviceHost(config, name);
+    });
     
     // ========== Phase 1: Initialize Routers and Proxy Middleware ==========
     // Create Express routers for each service and set up proxy configurations
@@ -228,6 +235,7 @@ async function initApplication(options) {
                           host === `www.${config.domain}` ||
                           defaultDomainServices.some(name => host === `${name}.${config.domain}`) ||
                           Object.prototype.hasOwnProperty.call(altDomainTargets, host) ||
+                          Object.prototype.hasOwnProperty.call(wwwRedirects, host) ||
                           matchWildcard(wildcards, host) !== undefined;
       if (!isValidHost) {
         return response.redirect(`${protocols.secure}${config.domain}`);
@@ -245,6 +253,10 @@ async function initApplication(options) {
           return response.redirect(`${protocols.insecure}${host}${request.url}`);
         }
       } else {
+        // Redirect www.altDomain to its apex
+        if (Object.prototype.hasOwnProperty.call(wwwRedirects, host)) {
+          return response.redirect(`${protocols.secure}${wwwRedirects[host]}${request.url}`);
+        }
         // Redirect www to apex domain
         if (host && host.indexOf('www.') === 0) {
           return response.redirect(`${protocols.secure}${config.domain}${request.url}`);
@@ -787,11 +799,12 @@ async function initApplication(options) {
     // ========== Mount Service Routers to Bound Alternate Domains ==========
     // Alternate domains route at their apex (no subdomain) directly to the bound service's router.
     // express-subdomain can't match these (it only strips/compares labels under the primary domain),
-    // so match the Host header directly instead.
+    // so match the Host header directly instead. The www alias is matched too, so its certificate challenges are served.
     Object.keys(altDomainTargets).forEach(altDomain => {
       const targetName = altDomainTargets[altDomain];
+      const alias = wwwAlias(config, targetName);
       application.use((request, response, next) => {
-        if (request.headers.host === altDomain) {
+        if (request.headers.host === altDomain || (request.headers.host === alias && wwwRedirects[alias] === altDomain)) {
           return config.services[targetName].subdomain.router(request, response, next);
         }
         next();

@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { serviceHost, wildcardServices } = require('../lib-public/hosts');
+const { serviceHost, wwwAlias, wildcardServices } = require('../lib-public/hosts');
 const { runFile, getStatus } = require('./certbot-plugin');
 
 // Where certbot's Route 53 plugin finds the credentials (copied from Secrets), for the provisioning below
@@ -19,7 +19,7 @@ const AWS_VALUE = /^[A-Za-z0-9/+=_-]+$/;
  * ordinary secure service, and, when wildcard certificates are enabled, one of their own (DNS-01, the only way to get a
  * wildcard) per secure wildcard service.
  * @param {Object} config - Configuration object
- * @returns {{domains: string[], secureServices: string[], wildcardJobs: Array<{name: string, certName: string, domains: string[]}>}}
+ * @returns {{domains: string[], secureServices: string[], hosts: Object<string, string>, wildcardJobs: Array<{name: string, certName: string, domains: string[]}>}}
  */
 function certificatePlan(config) {
   const secureServices = Object.keys(config.services || {}).filter(name => {
@@ -29,17 +29,22 @@ function certificatePlan(config) {
   const wildcardHosts = new Map(config.wildcardCerts === true ? wildcardServices(config).map(wildcard => [wildcard.name, wildcard.host]) : []);
 
   const domains = [config.domain];
+  const hosts = {};
   const wildcardJobs = [];
   secureServices.forEach(name => {
     if (wildcardHosts.has(name)) {
       const host = wildcardHosts.get(name);
+      hosts[name] = host;
       wildcardJobs.push({ name, certName: host, domains: [host, `*.${host}`] });
     } else {
       // A service bound to an alt domain is served ONLY there, not at name.config.domain
-      domains.push(serviceHost(config, name));
+      hosts[name] = serviceHost(config, name);
+      domains.push(hosts[name]);
+      const alias = wwwAlias(config, name);
+      if (alias && !domains.includes(alias)) domains.push(alias);
     }
   });
-  return { domains, secureServices, wildcardJobs };
+  return { domains: [...new Set(domains)], secureServices, hosts, wildcardJobs };
 }
 
 /**
@@ -139,12 +144,14 @@ async function provisionWildcardCertificates(baseDir, email, jobs) {
  * @param {boolean} crontab - Whether crontab was set up
  * @param {boolean} permissions - Whether permissions were set
  * @param {Array<string>} [wildcards] - Secure services provisioned with their own wildcard certificate
+ * @param {Object<string, string>} [hosts] - Host each secure service's certificate was issued for
  * @returns {void}
  */
-function registerProvisionedCerts(baseDir, secureServices, crontab, permissions, wildcards = []) {
+function registerProvisionedCerts(baseDir, secureServices, crontab, permissions, wildcards = [], hosts = {}) {
   try {
     const certsData = {
       services: secureServices,
+      hosts,
       wildcards,
       provisionedAt: new Date().toISOString(),
       crontab,
@@ -183,7 +190,7 @@ function provisionCertificates(webDir, baseDir, email, config, env) {
       return reject(error);
     }
     
-    const { domains, secureServices, wildcardJobs } = certificatePlan(config);
+    const { domains, secureServices, hosts, wildcardJobs } = certificatePlan(config);
     
     if (env !== 'development') {
       try {
@@ -200,7 +207,7 @@ function provisionCertificates(webDir, baseDir, email, config, env) {
     
     if (env === 'development') {
       setTimeout(async () => {
-        registerProvisionedCerts(baseDir, secureServices, true, true, wildcardJobs.map(job => job.name));
+        registerProvisionedCerts(baseDir, secureServices, true, true, wildcardJobs.map(job => job.name), hosts);
         return resolve({ message: 'Development mode: Certificates successfully not provisioned.' });
       }, 2000);
       return;
@@ -233,7 +240,7 @@ function provisionCertificates(webDir, baseDir, email, config, env) {
           try { fs.unlinkSync(tmpCronFile); } catch (e) {}
           
           if (cronError) {
-            registerProvisionedCerts(baseDir, secureServices, false, false, wildcardJobs.map(job => job.name));
+            registerProvisionedCerts(baseDir, secureServices, false, false, wildcardJobs.map(job => job.name), hosts);
             return resolve({ message: 'Certificates provisioned successfully, but automatic renewal setup failed. You may need to set up cron manually.' });
           }
           
@@ -248,7 +255,7 @@ function provisionCertificates(webDir, baseDir, email, config, env) {
           let chmodFailed = false;
           const runChmodCommands = (index = 0) => {
             if (index >= chmodCommands.length) {
-              registerProvisionedCerts(baseDir, secureServices, true, !chmodFailed, wildcardJobs.map(job => job.name));
+              registerProvisionedCerts(baseDir, secureServices, true, !chmodFailed, wildcardJobs.map(job => job.name), hosts);
               const message = chmodFailed 
                 ? 'Certificates provisioned successfully and automatic renewal configured. Permissions update on certificates failed, you may need to set up permissions manually.'
                 : 'Certificates provisioned successfully and automatic renewal configured.';

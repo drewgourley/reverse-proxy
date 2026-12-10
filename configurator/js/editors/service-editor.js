@@ -34,7 +34,8 @@ const expandedAltDomainPrefixRows = new Set();
 /**
  * Select which domain a service is served on: the primary domain (default, pass '')
  * or a single bound alternate domain (exclusive - unsets it from any other service that
- * resolves to the same full host, i.e. same altDomain + prefix combination).
+ * resolves to the same full host, i.e. same altDomain + prefix combination). Taking the host from another
+ * service asks for confirmation first.
  * @param {string} serviceName - Service identifier
  * @param {string} domainValue - Alternate domain name, or '' for the default primary domain
  * @param {string} [prefix] - Optional subdomain prefix on the alternate domain (e.g. 'app')
@@ -44,20 +45,41 @@ export function selectServiceDomain(serviceName, domainValue, prefix) {
   const normalizedPrefix = domainValue ? ((prefix || '').trim() || null) : null;
   const resolvedHost = domainValue ? (normalizedPrefix ? `${normalizedPrefix}.${domainValue}` : domainValue) : null;
   
-  if (domainValue) {
-    Object.entries(state.config.services).forEach(([name, service]) => {
-      if (name === serviceName || !service.subdomain?.altDomain) return;
-      const otherHost = service.subdomain.altDomainPrefix ? `${service.subdomain.altDomainPrefix}.${service.subdomain.altDomain}` : service.subdomain.altDomain;
-      if (otherHost === resolvedHost) {
-        service.subdomain.altDomain = null;
-        service.subdomain.altDomainPrefix = null;
-      }
+  const conflicts = domainValue
+    ? Object.entries(state.config.services).filter(([name, service]) => {
+        if (name === serviceName || !service.subdomain?.altDomain) return false;
+        const otherHost = service.subdomain.altDomainPrefix ? `${service.subdomain.altDomainPrefix}.${service.subdomain.altDomain}` : service.subdomain.altDomain;
+        return otherHost === resolvedHost;
+      })
+    : [];
+  
+  const apply = () => {
+    conflicts.forEach(([, service]) => {
+      service.subdomain.altDomain = null;
+      service.subdomain.altDomainPrefix = null;
     });
+    state.config.services[serviceName].subdomain.altDomain = domainValue || null;
+    state.config.services[serviceName].subdomain.altDomainPrefix = normalizedPrefix;
+    renderServiceEditor(serviceName);
+  };
+  
+  if (conflicts.length === 0) {
+    apply();
+    return;
   }
   
-  state.config.services[serviceName].subdomain.altDomain = domainValue || null;
-  state.config.services[serviceName].subdomain.altDomainPrefix = normalizedPrefix;
-  renderServiceEditor(serviceName);
+  const names = conflicts.map(([name]) => name).join(', ');
+  showConfirmModal(
+    '<span class="material-icons">swap_horiz</span> Domain Already In Use',
+    `${resolvedHost} is currently used by ${names}. Moving it to ${serviceName} will switch ${names} back to its default domain. Continue?`,
+    (confirmed) => {
+      if (confirmed) {
+        apply();
+      } else {
+        renderServiceEditor(serviceName);
+      }
+    }
+  );
 }
 
 /**

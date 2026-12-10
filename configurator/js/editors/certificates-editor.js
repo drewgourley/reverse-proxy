@@ -268,11 +268,16 @@ export async function provisionCertificates() {
  * @param {string} serviceName - Service identifier
  * @returns {string[]} Single-element array containing the domain label covered by this service's certificate
  */
-function getServiceDomainLabels(serviceName) {
+function getServiceHost(serviceName) {
   const sub = state.originalConfig.services?.[serviceName]?.subdomain;
-  const host = sub?.altDomain
+  return sub?.altDomain
     ? (sub.altDomainPrefix ? `${sub.altDomainPrefix}.${sub.altDomain}` : sub.altDomain)
     : `${serviceName}.${state.originalConfig.domain}`;
+}
+
+function getServiceDomainLabels(serviceName) {
+  const sub = state.originalConfig.services?.[serviceName]?.subdomain;
+  const host = getServiceHost(serviceName);
   return hasWildcardCertificate(state.originalConfig, sub) ? [host, `*.${host}`] : [host];
 }
 
@@ -303,7 +308,10 @@ export function getCertificateStatus() {
   currentSecureServices.forEach(serviceName => {
     // Switching a service between a shared and a wildcard certificate needs provisioning too
     const wildcardMatches = provisionedWildcards.has(serviceName) === hasWildcardCertificate(state.originalConfig, state.originalConfig.services[serviceName].subdomain);
-    if (provisionedServices.has(serviceName) && wildcardMatches) {
+    // A certificate issued for another host (the service was moved to a different domain since) doesn't cover it
+    const recordedHost = state.certs.hosts?.[serviceName];
+    const hostMatches = recordedHost === undefined || recordedHost === getServiceHost(serviceName);
+    if (provisionedServices.has(serviceName) && wildcardMatches && hostMatches) {
       status.provisioned.push(...getServiceDomainLabels(serviceName));
     } else {
       status.needProvisioning.push(...getServiceDomainLabels(serviceName));
